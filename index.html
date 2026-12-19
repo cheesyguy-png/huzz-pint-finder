@@ -332,6 +332,18 @@ async function load(){
    tab('Price Corrections').then(rows=>{corrections=rows.slice(1).filter(r=>String(r[7]||'').trim().toUpperCase()==='APPROVED').map(r=>({name:r[1],area:r[2],price:number(r[3]),drink:r[4],details:r[5],by:r[6],date:r[0]}));updateView()})
  ]);
  try{await Promise.all(Array.from({length:8},()=>worker()));await support;
+ // Approved Pub Details is the canonical fallback when an area tab is stale or fails to load.
+ // Merge missing venues only; never duplicate or overwrite the richer area listings.
+ if(details.length){
+  const known=new Set(records.map(p=>normalPinKey(p.name,p.area)));
+  for(const d of details){
+   const k=normalPinKey(d.name,d.area);
+   if(!d.name||!d.area||known.has(k))continue;
+   records.push({name:d.name,area:d.area,detail:d,lat:d.lat,lng:d.lng,price:null,deal:d.evidence||'Price not confirmed'});
+   known.add(k);
+  }
+  updateView();
+ }
  if(byArea.size){try{localStorage.setItem('huzz:areas:v2',JSON.stringify(Object.fromEntries(byArea)))}catch(e){}}
  $('sync').textContent=loadedAreas?'● Live · '+loadedAreas+' areas updated · '+records.length+' pubs':byArea.size?'Saved pubs · live update unavailable. Tap Refresh.':'Live prices unavailable; saved pubs remain visible. Try Refresh again.';
  }finally{loading=false;updateView();if(refreshQueued){refreshQueued=false;setTimeout(()=>refreshPubs(),0)}}
@@ -1261,10 +1273,17 @@ function passportV23RatedPubs(rows){
  }
  return [...pubs.values()].map(p=>({...p,average:p.ratings.reduce((a,b)=>a+b,0)/p.ratings.length})).sort((a,b)=>b.average-a.average||b.ratings.length-a.ratings.length||a.name.localeCompare(b.name));
 }
-function passportV231FindPub(name,area){
- const norm=v=>String(v||'').trim().toLocaleLowerCase().replace(/\s+/g,' ');
+function passportV231FindPub(name,area,pubId){
+ const norm=v=>String(v||'').normalize('NFKD').toLocaleLowerCase().replace(/&/g,'and').replace(/[^a-z0-9]+/g,' ').trim();
+ const key=(n,a)=>'huzz:'+norm(n)+'|'+norm(a);
+ const candidates=pubs();
+ const canonical=String(pubId||'').trim().toLocaleLowerCase();
+ if(canonical.startsWith('huzz:')){
+  const byId=candidates.find(p=>key(p.name,p.area)===canonical);
+  if(byId)return byId;
+ }
  if(!norm(name)||!norm(area))return null;
- return pubs().find(p=>norm(p.name)===norm(name)&&norm(p.area)===norm(area))||null;
+ return candidates.find(p=>norm(p.name)===norm(name)&&norm(p.area)===norm(area))||null;
 }
 function passportV231PubName(name,area){
  const title=safe(name||'Unknown pub');
